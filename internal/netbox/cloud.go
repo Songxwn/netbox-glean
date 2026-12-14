@@ -115,6 +115,9 @@ func cloudPrefixDescription(target model.CloudTarget, prefix model.CloudPrefix) 
 	if target.Name != "" {
 		parts = append(parts, target.Name)
 	}
+	if target.AccountID != "" {
+		parts = append(parts, "account="+target.AccountID)
+	}
 	if prefix.Kind != "" {
 		parts = append(parts, prefix.Kind)
 	}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/Songxwn/netbox-glean/internal/cloud"
 	"github.com/Songxwn/netbox-glean/internal/collect"
@@ -75,23 +76,56 @@ func (s *Server) startCloudJobWith(target model.CloudTarget, sync bool, trigger 
 			logf("定时任务: 每 %d 分钟", int(target.ScheduleInterval().Minutes()))
 		}
 		logf("云资产目标: %s (%s)", target.Name, model.CloudProviderLabel(target.Provider))
-		if target.Region != "" {
-			logf("区域: %s", target.Region)
+		if regions := target.RegionList(); len(regions) > 0 {
+			logf("区域: %s", strings.Join(regions, ", "))
 		}
 		data, err := cloud.Run(ctx, target, logf)
 		if err != nil {
+			s.recordCloudResult(target, nil, jobs.StatusError, err.Error())
 			return nil, nil, err
 		}
 		if !sync {
 			logf("预览模式：未写入 NetBox")
+			s.recordCloudResult(target, data, jobs.StatusSuccess, "")
 			return data, nil, nil
 		}
 		result, err := netbox.SyncCloud(ctx, settings, target, data, logf)
 		if err != nil {
+			s.recordCloudResult(target, data, jobs.StatusError, err.Error())
 			return data, nil, err
 		}
+		s.recordCloudResult(target, data, jobs.StatusSuccess, "")
 		return data, result, nil
 	})
+}
+
+// recordCloudResult persists a compact summary of the last cloud run. Failures
+// to persist must not fail the job, so they are only logged.
+func (s *Server) recordCloudResult(target model.CloudTarget, data *model.CloudResult, status, errText string) {
+	summary := model.CloudSummary{
+		CollectedAt: time.Now().UTC(),
+		Status:      status,
+		Error:       model.Truncate(errText, 300),
+		Regions:     len(target.RegionList()),
+	}
+	if data != nil {
+		summary.AccountID = data.AccountID
+		summary.VPCs = data.VPCs
+		summary.Subnets = data.Subnets
+		summary.Instances = data.Instances
+		summary.PublicIPs = data.PublicIPs
+		summary.Prefixes = len(data.Prefixes)
+		summary.Addresses = len(data.Addresses)
+		if !data.CollectedAt.IsZero() {
+			summary.CollectedAt = data.CollectedAt
+		}
+	}
+	if summary.AccountID == "" {
+		summary.AccountID = target.AccountID
+	}
+	if err := s.store.MarkCloudTargetResult(target.ID, summary); err != nil {
+		s.logger.Error("save cloud result", "target", target.Name, "error", err)
+	}
 }
 
 // startJobWith starts a job and records what triggered it.

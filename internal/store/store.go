@@ -568,6 +568,45 @@ func (s *Store) MarkCloudTargetRun(id string, at time.Time) error {
 	return nil
 }
 
+// MarkCloudTargetResult persists the outcome of the last cloud collection so
+// the multi-account dashboard can show counts and health after a restart.
+func (s *Store) MarkCloudTargetResult(id string, summary model.CloudSummary) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.cloudTargets {
+		if s.cloudTargets[i].ID != id {
+			continue
+		}
+		s.cloudTargets[i].LastSummary = &summary
+		if summary.AccountID != "" {
+			s.cloudTargets[i].AccountID = summary.AccountID
+		}
+		return writeJSON(filepath.Join(s.dir, cloudTargetsFile), s.cloudTargets)
+	}
+	return nil
+}
+
+// SetCloudTargetAccountID stores the provider account identity discovered by
+// a credential test so the account card can show it before the first run.
+func (s *Store) SetCloudTargetAccountID(id, accountID string) error {
+	if accountID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.cloudTargets {
+		if s.cloudTargets[i].ID != id {
+			continue
+		}
+		if s.cloudTargets[i].AccountID == accountID {
+			return nil
+		}
+		s.cloudTargets[i].AccountID = accountID
+		return writeJSON(filepath.Join(s.dir, cloudTargetsFile), s.cloudTargets)
+	}
+	return nil
+}
+
 // DeleteCloudTarget removes a cloud discovery target by ID.
 func (s *Store) DeleteCloudTarget(id string) (bool, error) {
 	s.mu.Lock()

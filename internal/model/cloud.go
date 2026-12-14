@@ -80,9 +80,26 @@ func normalizeCloudProvider(provider string) string {
 	}
 }
 
+// CloudSummary is the persisted outcome of the last collection run. It is
+// stored in cloud_targets.json so the multi-account dashboard can show
+// resource counts and health after a restart.
+type CloudSummary struct {
+	AccountID   string    `json:"account_id,omitempty"`
+	Regions     int       `json:"regions,omitempty"`
+	VPCs        int       `json:"vpcs"`
+	Subnets     int       `json:"subnets"`
+	Instances   int       `json:"instances"`
+	PublicIPs   int       `json:"public_ips"`
+	Prefixes    int       `json:"prefixes"`
+	Addresses   int       `json:"addresses"`
+	CollectedAt time.Time `json:"collected_at"`
+	Status      string    `json:"status,omitempty"` // success or error
+	Error       string    `json:"error,omitempty"`
+}
+
 // CloudTarget is an independent cloud asset discovery job. It reads VPC and
 // subnet ranges plus instance and elastic IP addresses from a cloud API and
-// writes them into NetBox IPAM.
+// writes them into NetBox IPAM. One target represents one cloud account.
 type CloudTarget struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -92,7 +109,12 @@ type CloudTarget struct {
 	// vCenter and Proxmox VE and optional for the public cloud providers
 	// (useful for private endpoints or compatible APIs).
 	Endpoint string `json:"endpoint,omitempty"`
-	Region   string `json:"region,omitempty"`
+	// Region is the primary region of the account.
+	Region string `json:"region,omitempty"`
+	// Regions adds more regions to a single account. Alibaba Cloud supports
+	// collecting several regions in one job; the values are merged with
+	// Region and deduplicated by RegionList.
+	Regions string `json:"regions,omitempty"`
 	// AccessKey is the access key id, secret id or the vCenter / Proxmox VE
 	// user name. For Proxmox VE API tokens it is "user@realm!tokenid".
 	AccessKey string `json:"access_key,omitempty"`
@@ -104,7 +126,10 @@ type CloudTarget struct {
 	// Credentials holds the GCP service account JSON. Other providers use
 	// AccessKey/SecretKey.
 	Credentials string `json:"credentials,omitempty"`
-	Insecure    bool   `json:"insecure,omitempty"`
+	// AccountID is the provider account identity. Alibaba Cloud fills it
+	// through STS GetCallerIdentity so several accounts stay distinguishable.
+	AccountID string `json:"account_id,omitempty"`
+	Insecure  bool   `json:"insecure,omitempty"`
 	// CollectPrefixes writes VPC/subnet ranges to NetBox IPAM prefixes.
 	CollectPrefixes  bool `json:"collect_prefixes"`
 	CollectInstances bool `json:"collect_instances"`
@@ -115,11 +140,12 @@ type CloudTarget struct {
 	// Site overrides the global NetBox site slug for this account.
 	Site string `json:"site,omitempty"`
 	// ScheduleEnabled turns on periodic cloud discovery + IPAM sync.
-	ScheduleEnabled         bool       `json:"schedule_enabled"`
-	ScheduleIntervalMinutes int        `json:"schedule_interval_minutes,omitempty"`
-	LastRunAt               *time.Time `json:"last_run_at,omitempty"`
-	CreatedAt               time.Time  `json:"created_at"`
-	UpdatedAt               time.Time  `json:"updated_at"`
+	ScheduleEnabled         bool          `json:"schedule_enabled"`
+	ScheduleIntervalMinutes int           `json:"schedule_interval_minutes,omitempty"`
+	LastRunAt               *time.Time    `json:"last_run_at,omitempty"`
+	LastSummary             *CloudSummary `json:"last_summary,omitempty"`
+	CreatedAt               time.Time     `json:"created_at"`
+	UpdatedAt               time.Time     `json:"updated_at"`
 }
 
 // NormalizeCloudTarget fills in defaults and strips accidental whitespace.
@@ -129,6 +155,12 @@ func NormalizeCloudTarget(t *CloudTarget) {
 	t.Endpoint = strings.TrimSpace(t.Endpoint)
 	t.Endpoint = strings.TrimRight(t.Endpoint, "/")
 	t.Region = strings.TrimSpace(t.Region)
+	t.Regions = NormalizeSubnets(t.Regions)
+	if t.Region == "" {
+		if regions := SplitList(t.Regions); len(regions) > 0 {
+			t.Region = regions[0]
+		}
+	}
 	t.AccessKey = strings.TrimSpace(t.AccessKey)
 	t.SecretKey = strings.TrimSpace(t.SecretKey)
 	t.Project = strings.TrimSpace(t.Project)
@@ -144,6 +176,22 @@ func NormalizeCloudTarget(t *CloudTarget) {
 // ExtraCIDRs returns the manually configured prefix list.
 func (t CloudTarget) ExtraCIDRs() []string {
 	return SplitList(t.ExtraSubnets)
+}
+
+// RegionList returns the primary region followed by any extra regions,
+// deduplicated while preserving order.
+func (t CloudTarget) RegionList() []string {
+	values := make([]string, 0, 4)
+	seen := make(map[string]bool, 4)
+	for _, region := range append([]string{t.Region}, SplitList(t.Regions)...) {
+		region = strings.TrimSpace(region)
+		if region == "" || seen[region] {
+			continue
+		}
+		seen[region] = true
+		values = append(values, region)
+	}
+	return values
 }
 
 // ScheduleInterval returns the normalized interval between scheduled runs.
@@ -274,6 +322,7 @@ type CloudAddress struct {
 // CloudResult is the normalized output of one cloud asset discovery run.
 type CloudResult struct {
 	Provider    string         `json:"provider"`
+	AccountID   string         `json:"account_id,omitempty"`
 	CollectedAt time.Time      `json:"collected_at"`
 	Prefixes    []CloudPrefix  `json:"prefixes,omitempty"`
 	Addresses   []CloudAddress `json:"addresses,omitempty"`

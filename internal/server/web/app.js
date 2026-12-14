@@ -13,6 +13,7 @@ const state = {
   search: '',
   ipSearch: '',
   cloudSearch: '',
+  aliyunSearch: '',
   openJobId: null,
   pollTimer: null,
 };
@@ -190,6 +191,7 @@ function setPage(page) {
     targets: [t('page.targets.title'), t('page.targets.subtitle')],
     iptargets: [t('page.iptargets.title'), t('page.iptargets.subtitle')],
     cloudtargets: [t('page.cloudtargets.title'), t('page.cloudtargets.subtitle')],
+    aliyun: [t('page.aliyun.title'), t('page.aliyun.subtitle')],
     jobs: [t('page.jobs.title'), t('page.jobs.subtitle')],
     settings: [t('page.settings.title'), t('page.settings.subtitle')],
   };
@@ -200,6 +202,7 @@ function setPage(page) {
   if (page === 'targets') renderTargets();
   if (page === 'iptargets') renderIPTargets();
   if (page === 'cloudtargets') renderCloudTargets();
+  if (page === 'aliyun') renderAliyunAccounts();
   if (page === 'dashboard') renderDashboard();
 }
 
@@ -252,6 +255,7 @@ function startPolling() {
       if (cloudTargets) {
         state.cloudTargets = cloudTargets;
         renderCloudTargets();
+        renderAliyunAccounts();
       }
       renderDashboard();
       renderJobs();
@@ -269,6 +273,7 @@ function renderAll() {
   renderTargets();
   renderIPTargets();
   renderCloudTargets();
+  renderAliyunAccounts();
   renderJobs();
 }
 
@@ -386,7 +391,7 @@ function renderCloudTargets() {
   const search = state.cloudSearch.toLowerCase();
   const targets = state.cloudTargets.filter((target) => {
     if (!search) return true;
-    return `${target.name} ${target.provider || ''} ${target.region || ''} ${target.endpoint || ''} ${target.project || ''}`.toLowerCase().includes(search);
+    return `${target.name} ${target.provider || ''} ${target.region || ''} ${target.regions || ''} ${target.endpoint || ''} ${target.project || ''}`.toLowerCase().includes(search);
   });
   const empty = $('cloud-targets-empty');
   empty.classList.toggle('hidden', targets.length > 0);
@@ -417,6 +422,7 @@ function renderCloudTargets() {
 
 function cloudAccountLabel(target) {
   const parts = [];
+  if (target.account_id) parts.push(target.account_id);
   if (target.project) parts.push(target.project);
   if (target.endpoint) parts.push(target.endpoint);
   if (!parts.length && target.access_key) parts.push(target.access_key);
@@ -430,6 +436,113 @@ function cloudTargetCollectCell(target) {
   if (target.collect_public_ips) parts.push(t('collect.public'));
   if (String(target.extra_subnets || '').trim()) parts.push(t('collect.extra'));
   return parts.length ? parts.map((p) => `<span class="badge badge-queued">${esc(p)}</span>`).join(' ') : '<span class="muted">—</span>';
+}
+
+// aliyunTargets returns the cloud targets that belong to Alibaba Cloud.
+function aliyunTargets() {
+  return state.cloudTargets.filter((target) => target.provider === 'aliyun');
+}
+
+// aliyunRegions merges the primary region and the optional regions field.
+function aliyunRegions(target) {
+  const values = [];
+  const seen = new Set();
+  const raw = [target.region, ...String(target.regions || '').split(/[\s,;]+/)];
+  raw.forEach((value) => {
+    const region = String(value || '').trim();
+    if (!region || seen.has(region)) return;
+    seen.add(region);
+    values.push(region);
+  });
+  return values;
+}
+
+function maskAccessKey(value) {
+  const key = String(value || '');
+  if (key.length <= 8) return key;
+  return `${key.slice(0, 4)}···${key.slice(-4)}`;
+}
+
+function aliyunAccountStatus(target) {
+  const summary = target.last_summary;
+  if (!summary || !summary.status) return `<span class="badge badge-queued">${t('aliyun.neverCollected')}</span>`;
+  return summary.status === 'success'
+    ? `<span class="badge badge-success">${t('status.success')}</span>`
+    : `<span class="badge badge-error">${t('status.error')}</span>`;
+}
+
+function aliyunAccountCard(target) {
+  const summary = target.last_summary || null;
+  const regions = aliyunRegions(target);
+  const accountID = target.account_id || (summary && summary.account_id) || '';
+  const collectedAt = summary && summary.collected_at ? fmtTime(summary.collected_at) : '—';
+  const metric = (label, value) => `<div class="metric"><span>${esc(label)}</span><strong>${summary ? value : '—'}</strong></div>`;
+  return `
+    <article class="account-card ${target.enabled ? '' : 'disabled'}">
+      <div class="account-head">
+        <div>
+          <strong>${esc(target.name)}</strong>
+          <div class="muted mono account-id">${esc(accountID || t('aliyun.unknownAccount'))}</div>
+        </div>
+        ${target.enabled ? `<span class="badge badge-success">${t('badge.enabled')}</span>` : `<span class="badge badge-queued">${t('badge.disabled')}</span>`}
+      </div>
+      <div class="region-chips">
+        ${regions.length ? regions.map((region) => `<span class="chip">${esc(region)}</span>`).join('') : `<span class="chip muted-chip">${t('aliyun.noRegion')}</span>`}
+      </div>
+      <div class="account-metrics">
+        ${metric('VPC', summary ? (summary.vpcs || 0) : '—')}
+        ${metric(t('aliyun.stat.subnets'), summary ? (summary.subnets || 0) : '—')}
+        ${metric(t('aliyun.stat.instances'), summary ? (summary.instances || 0) : '—')}
+        ${metric('EIP', summary ? (summary.public_ips || 0) : '—')}
+      </div>
+      <div class="account-meta">
+        ${aliyunAccountStatus(target)}
+        <span class="muted">${esc(collectedAt)}</span>
+        ${target.access_key ? `<span class="muted mono">${esc(maskAccessKey(target.access_key))}</span>` : ''}
+        ${summary && summary.error ? `<div class="error">${esc(summary.error)}</div>` : ''}
+      </div>
+      <div class="actions">
+        <button class="btn small" data-aliyun-action="test" data-id="${esc(target.id)}">${t('action.test')}</button>
+        <button class="btn small" data-aliyun-action="collect" data-id="${esc(target.id)}">${t('action.collect')}</button>
+        <button class="btn small primary" data-aliyun-action="sync" data-id="${esc(target.id)}">${t('action.sync')}</button>
+        <button class="btn small" data-aliyun-action="edit" data-id="${esc(target.id)}">${t('action.edit')}</button>
+        <button class="btn small danger" data-aliyun-action="delete" data-id="${esc(target.id)}">${t('action.delete')}</button>
+      </div>
+    </article>`;
+}
+
+function renderAliyunAccounts() {
+  const all = aliyunTargets();
+  const totals = all.reduce((acc, target) => {
+    const summary = target.last_summary || {};
+    acc.regions += aliyunRegions(target).length;
+    acc.vpcs += summary.vpcs || 0;
+    acc.subnets += summary.subnets || 0;
+    acc.instances += summary.instances || 0;
+    acc.publicIPs += summary.public_ips || 0;
+    acc.prefixes += summary.prefixes || 0;
+    acc.addresses += summary.addresses || 0;
+    return acc;
+  }, { regions: 0, vpcs: 0, subnets: 0, instances: 0, publicIPs: 0, prefixes: 0, addresses: 0 });
+
+  $('aliyun-stat-accounts').textContent = all.length;
+  $('aliyun-stat-enabled').textContent = t('aliyun.enabledHint', { n: all.filter((target) => target.enabled).length });
+  $('aliyun-stat-regions').textContent = totals.regions;
+  $('aliyun-stat-vpcs').textContent = totals.vpcs;
+  $('aliyun-stat-subnets').textContent = totals.subnets;
+  $('aliyun-stat-instances').textContent = totals.instances;
+  $('aliyun-stat-public').textContent = totals.publicIPs;
+  $('aliyun-stat-addresses').textContent = t('aliyun.addressHint', { prefixes: totals.prefixes, addresses: totals.addresses });
+
+  const search = state.aliyunSearch.toLowerCase();
+  const targets = all.filter((target) => {
+    if (!search) return true;
+    return `${target.name} ${target.account_id || ''} ${aliyunRegions(target).join(' ')}`.toLowerCase().includes(search);
+  });
+  const empty = $('aliyun-empty');
+  empty.classList.toggle('hidden', targets.length > 0);
+  empty.textContent = all.length === 0 ? t('aliyun.empty') : t('aliyun.noMatch');
+  $('aliyun-accounts').innerHTML = targets.map(aliyunAccountCard).join('');
 }
 
 function renderJobs() {
@@ -543,6 +656,7 @@ async function collectAllIPs(sync) {
 async function reloadCloudTargets() {
   state.cloudTargets = await api('/api/cloud-targets');
   renderCloudTargets();
+  renderAliyunAccounts();
   await reloadStats();
 }
 
@@ -570,14 +684,53 @@ async function collectAllCloud(sync) {
   }
 }
 
-function openCloudTargetModal(target) {
+async function testAliyunAccount(target) {
+  try {
+    const result = await api(`/api/cloud-targets/${target.id}/test`, { method: 'POST' });
+    toast(t('toast.aliyunTestOk', {
+      account: result.account_id || t('aliyun.unknownAccount'),
+      regions: (result.regions || []).length,
+    }), 'success');
+    if (result.warning) toast(result.warning, 'info');
+    await reloadCloudTargets();
+  } catch (err) {
+    toast(t('toast.aliyunTestFailed', { msg: err.message }), 'error');
+  }
+}
+
+async function collectAllAliyun(sync) {
+  const targets = aliyunTargets().filter((target) => target.enabled);
+  if (!targets.length) {
+    toast(t('toast.noAliyunAccounts'), 'error');
+    return;
+  }
+  if (sync && !confirm(t('confirm.collectAllAliyun'))) return;
+  try {
+    const result = await api('/api/cloud-collect', {
+      method: 'POST',
+      body: { target_ids: targets.map((target) => target.id), sync },
+    });
+    toast(t('toast.submittedCloudCount', { n: result.count }), 'success');
+    await refreshJobs();
+    setPage('jobs');
+  } catch (err) {
+    toast(t('toast.submitFailed', { msg: err.message }), 'error');
+  }
+}
+
+function openCloudTargetModal(target, presetProvider) {
   state.editingCloudId = target ? target.id : null;
+  const provider = target ? target.provider : (presetProvider || 'aliyun');
   $('cloud-target-modal-title').textContent = target ? t('modal.editCloud', { name: target.name }) : t('modal.addCloud');
   setVal('ct-name', target ? target.name : '');
-  setVal('ct-provider', target ? target.provider : 'aliyun');
+  setVal('ct-provider', provider);
   setChecked('ct-enabled', target ? target.enabled : true);
   setVal('ct-endpoint', target ? target.endpoint : '');
   setVal('ct-region', target ? target.region : '');
+  setVal('ct-regions', target ? target.regions : '');
+  const accountID = target ? (target.account_id || '') : '';
+  setVal('ct-account-id', accountID || '—');
+  document.querySelector('.cloud-account-id').classList.toggle('hidden', !(provider === 'aliyun' && accountID));
   setVal('ct-project', target ? target.project : '');
   setVal('ct-access', target ? target.access_key : '');
   setVal('ct-secret', '');
@@ -590,7 +743,7 @@ function openCloudTargetModal(target) {
   setVal('ct-site', target ? target.site : '');
   setChecked('ct-schedule-enabled', target ? Boolean(target.schedule_enabled) : false);
   setVal('ct-schedule-interval', target && target.schedule_interval_minutes ? target.schedule_interval_minutes : 60);
-  toggleCloudProviderFields(target ? target.provider : 'aliyun');
+  toggleCloudProviderFields(provider);
   $('modal-cloudtarget').classList.remove('hidden');
   $('ct-name').focus();
 }
@@ -613,13 +766,17 @@ function toggleCloudProviderFields(provider) {
   const isVirtual = isVCenter || isPVE;
   const isGCP = provider === 'gcp';
   const isHuawei = provider === 'huawei';
-  show('.cloud-region', !isVirtual);
+  show('.cloud-region', !isVirtual && !isGCP);
+  show('.cloud-regions', provider === 'aliyun');
   show('.cloud-project', isHuawei || isGCP);
   show('.cloud-access', !isGCP);
   show('.cloud-secret', !isGCP);
   show('.cloud-credentials', isGCP);
   show('.cloud-insecure', isVirtual);
   show('.cloud-pve', isPVE);
+  if (provider !== 'aliyun') {
+    document.querySelector('.cloud-account-id').classList.add('hidden');
+  }
   $('ct-endpoint-label').textContent = isVirtual ? t('ct.endpointRequired') : t('ct.endpointOptional');
   $('ct-project-label').textContent = isGCP ? 'Project ID' : t('ct.projectHuawei');
   $('ct-access-label').textContent = isVCenter ? t('label.username') : isPVE ? t('ct.pveUser') : t('ct.accessKey');
@@ -640,6 +797,7 @@ async function saveCloudTarget(event) {
     enabled: checked('ct-enabled'),
     endpoint: val('ct-endpoint'),
     region: val('ct-region'),
+    regions: val('ct-regions'),
     project: val('ct-project'),
     access_key: val('ct-access'),
     secret_key: val('ct-secret'),
@@ -1120,6 +1278,7 @@ function renderJobDetail(job) {
     <h3 class="section-title">${t('job.cloudResult')}</h3>
     <dl class="kv">
       <dt>${t('kv.provider')}</dt><dd>${esc(cloudProviderLabel(cloud.provider) || '—')}</dd>
+      <dt>${t('kv.accountId')}</dt><dd class="mono">${esc(cloud.account_id || '—')}</dd>
       <dt>${t('kv.vpcSubnets')}</dt><dd>${cloud.vpcs || 0} / ${cloud.subnets || 0}</dd>
       <dt>${t('kv.instancesPublic')}</dt><dd>${cloud.instances || 0} / ${cloud.public_ips || 0}</dd>
       <dt>${t('kv.prefixesAddresses')}</dt><dd>${prefixList.length} / ${addressList.length}</dd>
@@ -1231,6 +1390,9 @@ function bindEvents() {
   $('btn-add-cloud-target').addEventListener('click', () => openCloudTargetModal(null));
   $('btn-cloud-collect-all').addEventListener('click', () => collectAllCloud(false));
   $('btn-cloud-sync-all').addEventListener('click', () => collectAllCloud(true));
+  $('btn-add-aliyun-account').addEventListener('click', () => openCloudTargetModal(null, 'aliyun'));
+  $('btn-aliyun-collect-all').addEventListener('click', () => collectAllAliyun(false));
+  $('btn-aliyun-sync-all').addEventListener('click', () => collectAllAliyun(true));
   $('btn-test-netbox').addEventListener('click', testNetbox);
   $('btn-clear-jobs').addEventListener('click', async () => {
     try {
@@ -1255,6 +1417,11 @@ function bindEvents() {
   $('cloud-target-search').addEventListener('input', (event) => {
     state.cloudSearch = event.target.value.trim();
     renderCloudTargets();
+  });
+
+  $('aliyun-search').addEventListener('input', (event) => {
+    state.aliyunSearch = event.target.value.trim();
+    renderAliyunAccounts();
   });
 
   $('t-protocol').addEventListener('change', (event) => {
@@ -1345,6 +1512,39 @@ function bindEvents() {
     const target = state.cloudTargets.find((item) => item.id === button.dataset.id);
     if (!target) return;
     switch (button.dataset.cloudAction) {
+      case 'collect':
+        await collectCloudTarget(target, false);
+        break;
+      case 'sync':
+        await collectCloudTarget(target, true);
+        break;
+      case 'edit':
+        openCloudTargetModal(target);
+        break;
+      case 'delete':
+        if (!confirm(t('confirm.deleteCloud', { name: target.name }))) return;
+        try {
+          await api(`/api/cloud-targets/${target.id}`, { method: 'DELETE' });
+          toast(t('toast.cloudDeleted'), 'success');
+          await reloadCloudTargets();
+        } catch (err) {
+          toast(t('toast.deleteFailed', { msg: err.message }), 'error');
+        }
+        break;
+      default:
+        break;
+    }
+  });
+
+  $('aliyun-accounts').addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-aliyun-action]');
+    if (!button) return;
+    const target = state.cloudTargets.find((item) => item.id === button.dataset.id);
+    if (!target) return;
+    switch (button.dataset.aliyunAction) {
+      case 'test':
+        await testAliyunAccount(target);
+        break;
       case 'collect':
         await collectCloudTarget(target, false);
         break;

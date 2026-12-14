@@ -92,6 +92,7 @@ func New(opts Options) *Server {
 	mux.HandleFunc("PUT /api/cloud-targets/{id}", s.handleUpdateCloudTarget)
 	mux.HandleFunc("DELETE /api/cloud-targets/{id}", s.handleDeleteCloudTarget)
 	mux.HandleFunc("POST /api/cloud-targets/{id}/collect", s.handleCollectCloudTarget)
+	mux.HandleFunc("POST /api/cloud-targets/{id}/test", s.handleTestCloudTarget)
 	mux.HandleFunc("POST /api/cloud-collect", s.handleCollectCloudBatch)
 
 	mux.HandleFunc("POST /api/scan", s.handleScan)

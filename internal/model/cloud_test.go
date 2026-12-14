@@ -165,6 +165,33 @@ func TestValidateCloudTargetProviderSpecific(t *testing.T) {
 	}
 }
 
+func TestCloudTargetRegionList(t *testing.T) {
+	target := CloudTarget{
+		Region:  "cn-hangzhou",
+		Regions: "cn-shanghai, cn-hangzhou; ap-southeast-1",
+	}
+	NormalizeCloudTarget(&target)
+	want := []string{"cn-hangzhou", "cn-shanghai", "ap-southeast-1"}
+	got := target.RegionList()
+	if len(got) != len(want) {
+		t.Fatalf("RegionList = %#v, want %#v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("RegionList[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+
+	onlyExtra := CloudTarget{Provider: CloudAliyun, Regions: "cn-beijing, cn-zhangjiakou"}
+	NormalizeCloudTarget(&onlyExtra)
+	if onlyExtra.Region != "cn-beijing" {
+		t.Errorf("primary region = %q, want cn-beijing", onlyExtra.Region)
+	}
+	if len(onlyExtra.RegionList()) != 2 {
+		t.Errorf("RegionList = %#v", onlyExtra.RegionList())
+	}
+}
+
 func TestCloudTargetSchedule(t *testing.T) {
 	target := CloudTarget{
 		Enabled:                 true,

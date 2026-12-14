@@ -43,6 +43,11 @@
   - 采集实例私网 IP 与弹性公网 IP，写入 NetBox IPAM IP Address
   - 全部使用标准库手写签名与 HTTP 请求，不引入云厂商 SDK
   - 支持自定义 Endpoint、区域、Project ID、附加网段与批量执行
+- **阿里云多账号与多区域**
+  - 独立的「阿里云账号」页面，卡片展示账号 ID、覆盖区域、VPC / 子网 / ECS / EIP 数量与最近采集状态
+  - 一个账号可配置多个区域，一次任务聚合采集所有区域
+  - 通过 STS `GetCallerIdentity` 自动识别账号 ID，多账号同名也能区分
+  - 支持单账号或全部启用账号的测试连接、采集、同步，采集结果摘要持久化到 `cloud_targets.json`
 - **NetBox v1 / v2 Token 认证**
   - v1：`Authorization: Token <TOKEN>`
   - v2：`Authorization: Bearer nbt_<key>.<secret>`（NetBox 4.5+）
@@ -117,7 +122,7 @@ flowchart LR
 2. 添加采集目标并填写对应协议凭据；也可以使用「批量扫描」自动发现并添加目标。
 3. 点击「采集」只预览结果；点击「同步」则采集后写入 NetBox。
 4. IP 地址采集在独立的「IP 采集」页面配置，不影响设备采集任务。
-5. 云资产采集在独立的「云资产采集」页面配置，读取各云平台 VPC、子网、实例与弹性公网 IP。
+5. 云资产采集在独立的「云资产采集」页面配置，读取各云平台 VPC、子网、实例与弹性公网 IP；阿里云多账号可在「阿里云账号」页面按卡片管理。
 6. 在「任务记录」中查看日志、扫描结果与同步明细。
 
 ## 快速开始
@@ -358,7 +363,7 @@ IP 地址采集与设备采集完全分开：在「IP 采集」页面新增独�
 | --- | --- | --- |
 | VMware vCenter | Endpoint、用户名、密码 | 通过 `/api/session` 登录，读取虚拟机与 Guest Networking 接口 IP；vCenter API 不提供子网 CIDR，请在「附加网段」中手工填写 |
 | Proxmox VE | Endpoint、用户名、密码/API Token | 通过 `/api2/json` 读取 QEMU 虚拟机（依赖 qemu-guest-agent）与 LXC 容器的网卡 IP，并按网卡前缀自动推导子网网段；用户名填 `root@pam!tokenid` + Token UUID 走 API Token 认证，填 `root@pam` + 密码走 ticket 登录 |
-| 阿里云（含国际站） | Region、AccessKey、SecretKey | 调用 ECS 与 VPC RPC API；区域端点使用 `*.aliyuncs.com`，国际站使用对应区域端点 |
+| 阿里云（含国际站） | Region、AccessKey、SecretKey | 调用 ECS 与 VPC RPC API；区域端点使用 `*.aliyuncs.com`，国际站使用对应区域端点；可选「多区域采集」一次聚合多个 Region |
 | 腾讯云 | Region、SecretId、SecretKey | 调用 CVM 与 VPC API（TC3-HMAC-SHA256） |
 | 华为云 | Region、Project ID、AccessKey、SecretKey | 调用 VPC / EIP 与 ECS API，Project ID 用于资源路径 |
 | AWS | Region、AccessKey、SecretKey | 调用 EC2 Query API（SigV4），读取 VPC、Subnet、Instance 与 EIP |
@@ -375,6 +380,23 @@ IP 地址采集与设备采集完全分开：在「IP 采集」页面新增独�
 - 云资产目标同样支持定时任务（「采集并同步」），并可通过「采集全部 / 同步全部」批量执行。
 - 可在「设置 → 同步选项」关闭「同步云资产到 NetBox IPAM」，仅查看采集结果。
 - 云资产采集只读取资源元数据，不会修改云上资源；也不会保存云 API 返回的临时 Token（Google OAuth Token 仅缓存在内存中）。
+
+### 阿里云多账号与多区域
+
+「阿里云账号」页面把每个阿里云账号渲染为一张卡片，适合同时管理多个账号：
+
+- 账号名称、AccessKey（脱敏显示）、自动识别的阿里云账号 ID（STS `GetCallerIdentity`）
+- 主区域与扩展区域，一次任务按区域依次采集并聚合
+- 最近一次采集的 VPC、子网/交换机、ECS 实例、EIP、网段与地址数量，以及成功/失败状态和错误信息
+- 卡片内提供「测试连接」「采集」「同步」「编辑」「删除」，页面顶部可一键采集或同步全部启用账号
+
+配置要点：
+
+- 在「多区域采集」中填写逗号分隔的区域，例如 `cn-hangzhou, cn-shanghai, ap-southeast-1`；它会与主区域合并去重。自定义 Endpoint 还支持 `{region}` 占位符。
+- 「测试连接」会调用 STS `GetCallerIdentity` 与 ECS `DescribeRegions`，返回账号 ID、ARN 和可用区域；需要 AccessKey 具备 `sts:GetCallerIdentity` 权限。区域列表读取失败时只给出提示，不影响账号识别。
+- 采集仍只需要只读权限（VPC / ECS / EIP 的 Describe 接口）。使用自定义 Endpoint 时跳过 STS 身份识别，账号 ID 可留空。
+- 采集摘要保存在 `cloud_targets.json` 的 `last_summary` 字段，进程重启后卡片仍能显示上次结果；任务日志仍只保存在内存。
+- Prefix 描述在原有 `netbox-glean cloud ...` 基础上增加 `account=<账号ID>`，多账号写入同一 NetBox 时便于区分来源。
 
 ## 配置
 
@@ -429,6 +451,7 @@ Web UI 使用的接口也可以直接调用：
 | `PUT` | `/api/cloud-targets/{id}` | 更新云资产采集目标；SecretKey / 服务账号 JSON 留空表示不修改 |
 | `DELETE` | `/api/cloud-targets/{id}` | 删除云资产采集目标 |
 | `POST` | `/api/cloud-targets/{id}/collect` | 提交云资产采集任务，`{"sync": true}` 表示采集并同步 IPAM |
+| `POST` | `/api/cloud-targets/{id}/test` | 测试云账号凭据（当前支持阿里云，返回账号 ID、ARN 与可用区域） |
 | `POST` | `/api/cloud-collect` | 批量提交云资产采集，`{"target_ids": [], "sync": true}`；不传 ID 表示所有启用目标 |
 | `POST` | `/api/scan` | 批量扫描设备并自动添加目标 |
 | `GET` | `/api/jobs` | 任务列表，支持 `?limit=` |
@@ -439,7 +462,7 @@ Web UI 使用的接口也可以直接调用：
 
 IP 采集目标对象的主要字段：`name`、`enabled`、`subnets`（逗号分隔的 IPv4 / IPv6 CIDR，IPv6 最宽 `/120`）、`address` / `port` / `snmp`（可选 SNMP 来源）、`schedule_enabled`、`schedule_interval_minutes`、`last_run_at`。设置对象包含 `sync_ip_addresses` 与 `sync_unmatched_ips`。采集结果中的 `ip_addresses` 数组包含 `address`、`mac`、`interface`、`source` 等字段。
 
-云资产目标对象的主要字段：`name`、`enabled`、`provider`（`vcenter` / `pve` / `aliyun` / `tencent` / `huawei` / `aws` / `gcp` / `volcengine`）、`endpoint`、`region`、`project`（GCP / 华为云）、`access_key`、`secret_key`、`credentials`（GCP 服务账号 JSON）、`insecure`（vCenter / Proxmox VE）、`collect_prefixes` / `collect_instances` / `collect_public_ips`、`extra_subnets`、`site`、`schedule_enabled`、`schedule_interval_minutes`、`last_run_at`。设置对象包含 `sync_cloud_assets`。采集结果中的 `cloud` 字段包含 `provider`、`vpcs`、`subnets`、`instances`、`public_ips`、`prefixes`、`addresses` 与 `warnings`。
+云资产目标对象的主要字段：`name`、`enabled`、`provider`（`vcenter` / `pve` / `aliyun` / `tencent` / `huawei` / `aws` / `gcp` / `volcengine`）、`endpoint`、`region`、`regions`（阿里云等支持一个账号多个区域）、`project`（GCP / 华为云）、`access_key`、`secret_key`、`credentials`（GCP 服务账号 JSON）、`insecure`（vCenter / Proxmox VE）、`collect_prefixes` / `collect_instances` / `collect_public_ips`、`extra_subnets`、`site`、`schedule_enabled`、`schedule_interval_minutes`、`last_run_at`、`account_id`（阿里云自动识别）、`last_summary`（最近一次采集摘要，含 `vpcs` / `subnets` / `instances` / `public_ips` / `prefixes` / `addresses` / `status` / `error` / `collected_at`）。设置对象包含 `sync_cloud_assets`。采集结果中的 `cloud` 字段包含 `provider`、`account_id`、`vpcs`、`subnets`、`instances`、`public_ips`、`prefixes`、`addresses` 与 `warnings`。
 
 批量扫描请求示例：
 
@@ -532,6 +555,7 @@ git push origin v0.1.0
 - 只有 MAC 能在 NetBox 中找到对应接口时才会自动分配 IP；未匹配地址默认不写入 IPAM。
 - 单次同步最多处理 1000 个 IP，超大 ARP 表会被截断并产生警告。
 - 云资产采集受云 API 分页与限流影响；单次最多遍历 200 页、每页 100（GCP 为 500）条，超出部分不会写入。
+- 阿里云账号 ID 依赖 STS `GetCallerIdentity`；自定义 Endpoint 或权限不足时卡片显示“账号 ID 待获取”，不影响采集。多区域为串行请求，区域越多耗时越长；单个区域失败会记录警告，全部区域失败才判定任务失败。
 - vCenter 只提供 Guest IP，不提供 VPC/子网 CIDR；需要记录网段时请使用「附加网段」。
 - Proxmox VE 的 QEMU 虚拟机 IP 依赖虚拟机内安装并运行 qemu-guest-agent；未安装时任务会给出警告。LXC 容器与已停止的实例不受影响（停止的实例跳过采集）。PVE 没有弹性公网 IP 概念，勾选该选项只会产生提示。
 - 云 API 凭据需要对应的只读权限（如告警只读、VPC 只读、ECS 只读、Compute Viewer 等）。权限不足时任务会明确返回云 API 错误。

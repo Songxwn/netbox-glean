@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Songxwn/netbox-glean/internal/cloud"
 	"github.com/Songxwn/netbox-glean/internal/model"
 	"github.com/Songxwn/netbox-glean/internal/netbox"
 )
@@ -180,9 +181,36 @@ func (s *Server) handleStats(w http.ResponseWriter, _ *http.Request) {
 	}
 	cloudTargets := s.store.CloudTargets()
 	cloudEnabled := 0
+	aliyun := map[string]int{
+		"accounts":   0,
+		"enabled":    0,
+		"regions":    0,
+		"vpcs":       0,
+		"subnets":    0,
+		"instances":  0,
+		"public_ips": 0,
+		"prefixes":   0,
+		"addresses":  0,
+	}
 	for _, t := range cloudTargets {
 		if t.Enabled {
 			cloudEnabled++
+		}
+		if t.Provider != model.CloudAliyun {
+			continue
+		}
+		aliyun["accounts"]++
+		if t.Enabled {
+			aliyun["enabled"]++
+		}
+		aliyun["regions"] += len(t.RegionList())
+		if t.LastSummary != nil {
+			aliyun["vpcs"] += t.LastSummary.VPCs
+			aliyun["subnets"] += t.LastSummary.Subnets
+			aliyun["instances"] += t.LastSummary.Instances
+			aliyun["public_ips"] += t.LastSummary.PublicIPs
+			aliyun["prefixes"] += t.LastSummary.Prefixes
+			aliyun["addresses"] += t.LastSummary.Addresses
 		}
 	}
 	settings := s.store.Settings()
@@ -193,6 +221,7 @@ func (s *Server) handleStats(w http.ResponseWriter, _ *http.Request) {
 		"ip_targets_enabled":    ipEnabled,
 		"cloud_targets":         len(cloudTargets),
 		"cloud_targets_enabled": cloudEnabled,
+		"aliyun":                aliyun,
 		"by_protocol":           byProtocol,
 		"jobs":                  s.jobs.Stats(),
 		"netbox_configured":     settings.NetboxURL != "",
@@ -519,6 +548,8 @@ func (s *Server) handleCreateCloudTarget(w http.ResponseWriter, r *http.Request)
 	target.CreatedAt = time.Time{}
 	target.UpdatedAt = time.Time{}
 	target.LastRunAt = nil
+	target.AccountID = ""
+	target.LastSummary = nil
 	model.NormalizeCloudTarget(&target)
 	if err := model.ValidateCloudTarget(target); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -548,6 +579,20 @@ func (s *Server) handleUpdateCloudTarget(w http.ResponseWriter, r *http.Request)
 	target.LastRunAt = existing.LastRunAt
 	mergeCloudTargetSecrets(&target, existing)
 	model.NormalizeCloudTarget(&target)
+	// Changing the provider, endpoint or credentials may point the target at a
+	// different account, so drop the cached identity and the old summary.
+	if target.Provider != existing.Provider ||
+		target.Endpoint != existing.Endpoint ||
+		target.Region != existing.Region ||
+		target.Regions != existing.Regions ||
+		target.AccessKey != existing.AccessKey ||
+		target.SecretKey != existing.SecretKey {
+		target.AccountID = ""
+		target.LastSummary = nil
+	} else {
+		target.AccountID = existing.AccountID
+		target.LastSummary = existing.LastSummary
+	}
 	if err := model.ValidateCloudTarget(target); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -636,6 +681,38 @@ func (s *Server) handleCollectCloudBatch(w http.ResponseWriter, r *http.Request)
 		})
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"count": len(out), "jobs": out})
+}
+
+func (s *Server) handleTestCloudTarget(w http.ResponseWriter, r *http.Request) {
+	target, ok := s.store.CloudTarget(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "云资产采集目标不存在")
+		return
+	}
+	if target.Provider != model.CloudAliyun {
+		writeError(w, http.StatusBadRequest, "连接测试当前仅支持阿里云账号")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	info, err := cloud.TestAliyun(ctx, target)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "阿里云连接测试失败: "+err.Error())
+		return
+	}
+	if info.AccountID != "" {
+		if err := s.store.SetCloudTargetAccountID(target.ID, info.AccountID); err != nil {
+			s.logger.Error("save cloud account id", "target", target.Name, "error", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"provider":   target.Provider,
+		"account_id": info.AccountID,
+		"arn":        info.Arn,
+		"regions":    info.Regions,
+		"warning":    info.Warning,
+	})
 }
 
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {

@@ -27,6 +27,7 @@
       <button class="nav-item" data-page="targets" data-i18n="nav.targets">采集目标</button>
       <button class="nav-item" data-page="iptargets" data-i18n="nav.iptargets">IP 采集</button>
       <button class="nav-item" data-page="cloudtargets" data-i18n="nav.cloudtargets">云资产采集</button>
+      <button class="nav-item" data-page="aliyun" data-i18n="nav.aliyun">阿里云账号</button>
       <button class="nav-item" data-page="jobs" data-i18n="nav.jobs">任务记录</button>
       <button class="nav-item" data-page="settings" data-i18n="nav.settings">设置</button>
     </nav>
@@ -170,6 +171,53 @@
         <div class="empty hidden" id="cloud-targets-empty" data-i18n="cloud.empty">
           还没有云资产采集目标。支持 VMware vCenter、Proxmox VE、阿里云（含国际站）、腾讯云、华为云、AWS、Google Cloud 与火山引擎，可采集 VPC/子网网段、实例 IP 和弹性公网 IP 并写入 NetBox IPAM。
         </div>
+      </div>
+    </section>
+
+    <section class="page hidden" id="page-aliyun">
+      <div class="stats-grid aliyun-stats">
+        <div class="stat-card">
+          <span class="stat-label" data-i18n="aliyun.stat.accounts">阿里云账号</span>
+          <strong id="aliyun-stat-accounts">0</strong>
+          <span class="stat-hint" id="aliyun-stat-enabled">启用 0 个</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label" data-i18n="aliyun.stat.regions">覆盖区域</span>
+          <strong id="aliyun-stat-regions">0</strong>
+          <span class="stat-hint" data-i18n="aliyun.stat.regionsHint">主区域 + 扩展区域</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label" data-i18n="aliyun.stat.vpcs">VPC</span>
+          <strong id="aliyun-stat-vpcs">0</strong>
+          <span class="stat-hint" data-i18n="aliyun.stat.vpcsHint">最近一次采集</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label" data-i18n="aliyun.stat.subnets">子网 / 交换机</span>
+          <strong id="aliyun-stat-subnets">0</strong>
+          <span class="stat-hint" data-i18n="aliyun.stat.subnetsHint">最近一次采集</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label" data-i18n="aliyun.stat.instances">ECS 实例</span>
+          <strong id="aliyun-stat-instances">0</strong>
+          <span class="stat-hint" data-i18n="aliyun.stat.instancesHint">最近一次采集</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label" data-i18n="aliyun.stat.publicIps">弹性公网 IP</span>
+          <strong id="aliyun-stat-public">0</strong>
+          <span class="stat-hint" id="aliyun-stat-addresses">网段 0 · 地址 0</span>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <input class="input search" id="aliyun-search" type="search" placeholder="搜索账号名、账号 ID 或区域" data-i18n-placeholder="search.aliyun">
+        <button class="btn" id="btn-aliyun-collect-all" data-i18n="topbar.collectAll">采集全部</button>
+        <button class="btn" id="btn-aliyun-sync-all" data-i18n="topbar.syncAll">同步全部</button>
+        <button class="btn primary" id="btn-add-aliyun-account" data-i18n="btn.addAliyunAccount">新增阿里云账号</button>
+      </div>
+
+      <div class="account-grid" id="aliyun-accounts"></div>
+      <div class="empty hidden" id="aliyun-empty" data-i18n="aliyun.empty">
+        还没有阿里云账号。新增账号后可以按账号查看 VPC、子网、ECS 与 EIP 数量，并一键采集或同步到 NetBox IPAM。
       </div>
     </section>
 
@@ -625,6 +673,15 @@
           <span data-i18n="label.region">区域（Region）</span>
           <input class="input" id="ct-region" placeholder="cn-hangzhou / ap-southeast-1" autocomplete="off">
         </label>
+        <label class="field span-2 cloud-regions">
+          <span data-i18n="label.regions">多区域采集（可选，逗号分隔）</span>
+          <input class="input" id="ct-regions" placeholder="cn-hangzhou, cn-shanghai, ap-southeast-1" autocomplete="off">
+          <small data-i18n="ct.regionsHint">阿里云支持一个账号一次采集多个区域（可用 {region} 占位符配合自定义 Endpoint）。填写的区域会与上方主区域合并去重。</small>
+        </label>
+        <div class="field span-2 cloud-account-id hidden">
+          <span data-i18n="ct.accountId">阿里云账号 ID</span>
+          <div class="mono" id="ct-account-id">—</div>
+        </div>
         <label class="field cloud-project hidden">
           <span id="ct-project-label">Project ID</span>
           <input class="input" id="ct-project" autocomplete="off">

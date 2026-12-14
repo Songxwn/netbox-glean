@@ -259,3 +259,59 @@ func TestLegacyIPDiscoveryMigration(t *testing.T) {
 		t.Fatalf("migration duplicated IP targets: %d", got)
 	}
 }
+
+func TestCloudTargetSummaryPersists(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	saved, err := s.SaveCloudTarget(model.CloudTarget{
+		Name:             "aliyun-prod",
+		Provider:         model.CloudAliyun,
+		Region:           "cn-hangzhou",
+		Regions:          "cn-shanghai",
+		AccessKey:        "ak",
+		SecretKey:        "sk",
+		CollectInstances: true,
+	})
+	if err != nil {
+		t.Fatalf("SaveCloudTarget: %v", err)
+	}
+	if err := s.SetCloudTargetAccountID(saved.ID, "1234567890"); err != nil {
+		t.Fatalf("SetCloudTargetAccountID: %v", err)
+	}
+	summary := model.CloudSummary{
+		AccountID:   "1234567890",
+		Regions:     2,
+		VPCs:        1,
+		Subnets:     2,
+		Instances:   3,
+		PublicIPs:   4,
+		Prefixes:    5,
+		Addresses:   6,
+		CollectedAt: time.Now().UTC(),
+		Status:      "success",
+	}
+	if err := s.MarkCloudTargetResult(saved.ID, summary); err != nil {
+		t.Fatalf("MarkCloudTargetResult: %v", err)
+	}
+
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	got, ok := reopened.CloudTarget(saved.ID)
+	if !ok {
+		t.Fatal("cloud target was not persisted")
+	}
+	if got.AccountID != "1234567890" {
+		t.Errorf("account id = %q", got.AccountID)
+	}
+	if got.LastSummary == nil || got.LastSummary.Instances != 3 || got.LastSummary.Status != "success" {
+		t.Errorf("last summary = %#v", got.LastSummary)
+	}
+	if len(got.RegionList()) != 2 {
+		t.Errorf("regions = %#v", got.RegionList())
+	}
+}
